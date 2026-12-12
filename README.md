@@ -1,0 +1,1 @@
+# 2g2g-template-plugin
