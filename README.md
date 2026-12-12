@@ -10,7 +10,7 @@ Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre c
 
 1. **[Task (go-task)](https://taskfile.dev)** : pour exécuter le build générique multi-OS (`task build`) sous Windows, macOS ou Linux. *(Optionnel en Go 1.24+ via `go tool task`)*
 2. **L'outil de compilation de votre langage cible :**
-   * **Go :** [TinyGo](https://tinygo.org) + PDK Extism (`https://github.com`)
+   * **Go :** [TinyGo](https://tinygo.org) + [PDK Extism](https://github.com/extism/go-pdk)
    * **Rust :** `cargo` avec la cible `wasm32-wasip1` (`rustup target add wasm32-wasip1`) + crate [extism-rust](https://github.com/extism/rust-pdk)
    * **JavaScript / TypeScript :** Node.js + CLI [extism-js](https://github.com/extism/js-pdk)
    * **Python :** CLI [extism-py](https://github.com/extism/python-pdk)
