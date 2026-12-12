@@ -1,8 +1,10 @@
+
+
 # 🧩 2g2g-template-plugin
 
-Dépôt modèle officiel pour développer et compiler facilement des plugins WebAssembly (`.wasm`) compatibles avec **[2g2g](https://github.com/ysamu-dev/2g2g)** (*Go2Get + Get2Go*).
+Dépôt modèle officiel pour développer et compiler facilement des plugins WebAssembly (`.wasm`) compatibles avec **2g2g** (*Go2Get + Get2Go*).
 
-Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre choix (**Go, Rust, JavaScript/TypeScript, Python, C, Zig...**). Le moteur `2g2g` exécute le fichier `.wasm` compilé sans aucune dépendance externe sur la machine hôte.
+Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre choix (**Go, Rust, JavaScript/TypeScript, Python, C, Zig...**) en utilisant directement les **PDKs (Plugin Development Kits)** officiels d'Extism. Le moteur `2g2g` exécute ensuite le fichier `.wasm` compilé sans aucune dépendance externe sur la machine hôte.
 
 ---
 
@@ -23,12 +25,10 @@ Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre c
 ```text
 2g2g-template-plugin/
 ├── Taskfile.yml     # Build générique multi-OS avec auto-détection du langage
-├── go/              # Exemple de plugin TinyGo + mini-SDK wrapper
-│   ├── sdk/
-│   │   └── sdk.go
+├── go/              # Exemple de plugin TinyGo (extism/go-pdk)
 │   ├── go.mod
 │   └── main.go
-├── rust/            # Exemple de plugin Rust (Cargo)
+├── rust/            # Exemple de plugin Rust (extism-pdk)
 │   ├── Cargo.toml
 │   └── src/lib.rs
 └── README.md
@@ -39,20 +39,23 @@ Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre c
 ## 🚀 Démarrage rapide
 
 ### 1. Cloner le template
-Cliquez sur **"Use this template"** sur GitHub, clonez votre dépôt, et conservez uniquement le dossier du langage choisi à la racine (ou travaillez directement dans son sous-dossier) :
+Cliquez sur **"Use this template"** sur GitHub, clonez votre dépôt, et conservez uniquement le dossier du langage choisi (ou travaillez directement dans son sous-dossier) :
 
 ```bash
-git clone https://github.com
+git clone https://github.com/ysamu-dev/2g2g-template-plugin
 cd mon-plugin-2g2g
 ```
 
 ### 2. Compiler en `.wasm` (Windows, macOS, Linux)
-À la racine du projet contenant votre code (`go.mod`, `Cargo.toml`, `package.json`, etc.) :
+Depuis la racine du template :
 
 ```bash
+# Compile le plugin Go par défaut vers plugin.wasm
 task build
+
+# Ou compile le plugin Rust
+task build SRC_DIR=rust
 ```
-*(Ou depuis la racine du template multi-langages : `task build SRC_DIR=go` ou `task build SRC_DIR=rust`.)*
 
 Cette commande génère un fichier **`plugin.wasm`** prêt à l'emploi.
 
@@ -75,7 +78,7 @@ to:
 
 ## 🔌 Contrat d'interface universel (JSON)
 
-Quel que soit le langage utilisé pour créer le plugin, `2g2g` communique avec lui via **Extism** en échangeant du **JSON** :
+Quel que soit le langage utilisé, `2g2g` communique avec le plugin via **Extism** en échangeant des structures **JSON** :
 
 ### Fonctions exportables
 Votre module `.wasm` doit exporter au moins l'une des fonctions suivantes selon son rôle dans le flux ETL :
@@ -88,7 +91,7 @@ Votre module `.wasm` doit exporter au moins l'une des fonctions suivantes selon 
 | `serialize` | `to.file` | Formate les données finales avant écriture sur disque |
 
 ### Format des données reçues (Input)
-Le moteur `2g2g` passe un objet JSON contenant les données courantes et les `params` définis dans le YAML :
+Le moteur `2g2g` envoie une enveloppe JSON contenant les données courantes (`data`) et les paramètres du YAML (`params`) :
 
 ```json
 {
@@ -102,38 +105,89 @@ Le moteur `2g2g` passe un objet JSON contenant les données courantes et les `pa
 ```
 
 ### Format de retour attendu (Output)
-Le plugin retourne simplement la nouvelle structure JSON (ex: la liste d'items modifiée) via la sortie standard du PDK Extism (`pdk.OutputJSON` en Go, `Json(...)` en Rust, `Host.outputString(...)` en JS).
+Le plugin retourne simplement la nouvelle structure JSON (ex: la liste d'items modifiée) via la sortie standard de son PDK Extism (`pdk.OutputJSON` en Go, `Json(...)` en Rust, `Host.outputString(...)` en JS).
 
 ---
 
-## 💡 Exemple en Go (TinyGo + SDK inclus)
+## 💡 Exemples minimalistes avec les PDKs Extism
 
+### Go (`go/main.go`)
 ```go
 package main
 
-import "https://github.com/..."
+import pdk "https://github.com/..."
 
-type MaskParams struct {
-	Fields []string `json:"fields"`
-}
-
-func maskFields(items []map[string]any, params MaskParams) ([]map[string]any, error) {
-	for _, item := range items {
-		for _, field := range params.Fields {
-			if _, exists := item[field]; exists {
-				item[field] = "***"
-			}
-		}
-	}
-	return items, nil
+type Envelope struct {
+	Data   []map[string]any `json:"data"`
+	Params struct {
+		Fields      []string `json:"fields"`
+		Replacement string   `json:"replacement"`
+	} `json:"params"`
 }
 
 //go:wasmexport transform
 func transform() int32 {
-	return sdk.RunTransform(maskFields)
+	var env Envelope
+	if err := pdk.InputJSON(&env); err != nil {
+		pdk.SetError(err)
+		return 1
+	}
+
+	mask := env.Params.Replacement
+	if mask == "" {
+		mask = "***"
+	}
+
+	for _, item := range env.Data {
+		for _, field := range env.Params.Fields {
+			if _, exists := item[field]; exists {
+				item[field] = mask
+			}
+		}
+	}
+
+	if err := pdk.OutputJSON(env.Data); err != nil {
+		pdk.SetError(err)
+		return 1
+	}
+	return 0
 }
 
 func main() {}
+```
+
+### Rust (`rust/src/lib.rs`)
+```rust
+use extism_pdk::*;
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Deserialize)]
+struct MaskParams {
+    fields: Vec<String>,
+    replacement: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    data: Vec<serde_json::Map<String, Value>>,
+    params: MaskParams,
+}
+
+#[plugin_fn]
+pub fn transform(Json(mut env): Json<Envelope>) -> FnResult<Json<Vec<serde_json::Map<String, Value>>>> {
+    let mask = env.params.replacement.unwrap_or_else(|| "***".to_string());
+
+    for item in &mut env.data {
+        for field in &env.params.fields {
+            if item.contains_key(field) {
+                item.insert(field.clone(), Value::String(mask.clone()));
+            }
+        }
+    }
+
+    Ok(Json(env.data))
+}
 ```
 
 ---
