@@ -1,0 +1,15 @@
+# Binaires WebAssembly générés
+*.wasm
+/.bin/
+/build/
+
+# Go
+go/vendor/
+
+# Rust
+rust/target/
+
+# OS & IDE
+.DS_Store
+.vscode/
+.idea/

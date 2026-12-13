@@ -1,0 +1,174 @@
+version: '3'
+
+vars:
+  BUILD_DIR: '{{.ROOT_DIR}}/build'
+  DEFAULT_OUT: '{{.BUILD_DIR}}/plugin.wasm'
+  OUT: '{{.OUT | default .DEFAULT_OUT}}'
+  SRC_DIR: '{{.SRC_DIR | default "go"}}'
+  BIN_DIR: '{{.ROOT_DIR}}/.bin'
+
+  # Détection automatique du langage dans SRC_DIR
+  DETECTED_LANG:
+    sh: |
+      if [ -f "{{.SRC_DIR}}/go.mod" ]; then echo "go";
+      elif [ -f "{{.SRC_DIR}}/Cargo.toml" ]; then echo "rust";
+      elif [ -f "{{.SRC_DIR}}/package.json" ]; then echo "js";
+      elif [ -f "{{.SRC_DIR}}/requirements.txt" ] || [ -f "{{.SRC_DIR}}/pyproject.toml" ]; then echo "python";
+      else echo "unknown"; fi
+  LANG: '{{.LANG | default .DETECTED_LANG}}'
+
+  # Mapping OS et Architecture CPU pour Binaryen (wasm-opt)
+  BIN_OS: '{{if eq OS "darwin"}}macos{{else}}{{OS}}{{end}}'
+  BIN_ARCH: '{{if eq ARCH "amd64"}}x86_64{{else if and (eq ARCH "arm64") (eq OS "linux")}}aarch64{{else}}{{ARCH}}{{end}}'
+  LATEST_URL:
+    sh: curl -fsSL -o {{if eq OS "windows"}}NUL{{else}}/dev/null{{end}} -w "%{url_effective}" https://github.com/WebAssembly/binaryen/releases/latest
+  BINARYEN_VERSION: '{{base .LATEST_URL}}'
+  ARCHIVE_NAME: 'binaryen-{{.BINARYEN_VERSION}}-{{.BIN_ARCH}}-{{.BIN_OS}}.tar.gz'
+  DOWNLOAD_URL: 'https://github.com/WebAssembly/binaryen/releases/download/{{.BINARYEN_VERSION}}/{{.ARCHIVE_NAME}}'
+
+
+# Ne peut pas utiliser les vars !
+env:
+  WASMOPT: '{{.ROOT_DIR}}/.bin/wasm-opt{{exeExt}}'
+
+tasks:
+  default:
+    cmds:
+      - task: check:wasm-opt:full
+      - task: build
+
+  check:wasm-opt:
+    cmds:
+      - task: check:wasm-opt:env
+      - task: check:wasm-opt:dir
+      - task: check:wasm-opt:file
+
+  check:wasm-opt:full:
+    cmds:
+      - task: install:wasm-opt
+      - task: check:wasm-opt
+
+  check:wasm-opt:env:
+    internal: true
+    preconditions:
+      - sh: '[ -n "{{.WASMOPT}}" ]'
+        msg: '❌ La variable WASMOPT est vide.'
+    cmds:
+      - echo "✅ La variable WASMOPT existe bien."
+
+  check:wasm-opt:dir:
+    internal: true
+    preconditions:
+      - sh: '[ -d "{{dir .WASMOPT}}" ]'
+        msg: '❌ Le dossier "{{dir .WASMOPT}}" n''existe pas.'
+    cmds:
+      - echo "✅ Le dossier {{dir .WASMOPT}} existe bien."
+
+  check:wasm-opt:file:
+    internal: true
+    preconditions:
+      - sh: '[ -f "{{.WASMOPT}}" ]'
+        msg: '❌ Le fichier "{{.WASMOPT}}" n''existe pas.'
+    cmds:
+      - echo "✅ Le fichier {{.WASMOPT}} existe bien."
+
+  check:wasm-opt:remote:
+    preconditions:
+      - sh: curl -fsSL -r 0-0 "{{.DOWNLOAD_URL}}" -o {{if eq OS "windows"}}NUL{{else}}/dev/null{{end}}
+        msg: '❌ Le fichier distant {{.DOWNLOAD_URL}} n''existe pas.'
+    cmds:
+      - echo "✅ Le fichier distant {{.DOWNLOAD_URL}} existe bien."
+
+  install:wasm-opt:
+    desc: "Télécharge automatiquement wasm-opt pour votre OS ({{OS}}) et CPU ({{ARCH}})"
+    status:
+      - test -f "{{.BIN_DIR}}/wasm-opt{{exeExt}}"
+    deps: [ check:wasm-opt:remote ]
+    cmds:
+      - mkdir -p "{{.BIN_DIR}}"
+      - echo "⬇️  Téléchargement de {{.ARCHIVE_NAME}}..."
+      - curl -fL -s "{{.DOWNLOAD_URL}}" -o "{{.BIN_DIR}}/binaryen.tar.gz"
+      - task: extract:wasm-opt
+      - echo "✅ wasm-opt installé dans {{.BIN_DIR}}/wasm-opt{{exeExt}}"
+
+  extract:wasm-opt:
+    internal: true
+    dir: '{{.BIN_DIR}}'
+    cmds:
+      - gzip -dc binaryen.tar.gz > binaryen.tar
+      - tar -xf binaryen.tar
+      - mv binaryen-*/bin/wasm-opt{{exeExt}} wasm-opt{{exeExt}}
+      - rm -rf binaryen-* binaryen.tar.gz binaryen.tar
+
+  build:
+    desc: "Compile le plugin vers {{.OUT}} (ex: task build SRC_DIR=go ou SRC_DIR=rust)"
+    cmds:
+      - task: check:wasm-opt:full
+      - task: build:{{.LANG}}
+
+  build:go:
+    desc: "Compile le plugin TinyGo"
+    dir: '{{.SRC_DIR}}'
+    cmds:
+      - task: check:wasm-opt:full
+      - tinygo build -o {{.OUT}} -target wasi -opt=1 .
+
+  build:rust:
+    desc: "Compile le plugin Rust"
+    dir: '{{.SRC_DIR}}'
+    cmds:
+      - task: check:wasm-opt:full
+      - cargo build --release --target wasm32-wasip1
+      - cp target/wasm32-wasip1/release/*.wasm {{.OUT}}
+
+  build:js:
+    desc: "Compile le plugin JavaScript / TypeScript"
+    dir: '{{.SRC_DIR}}'
+    cmds:
+      - task: check:wasm-opt:full
+      - npm install
+      - npm run build
+      - npx extism-js dist/index.js -i plugin.d.ts -o {{.OUT}}
+
+  build:python:
+    desc: "Compile le plugin Python"
+    dir: '{{.SRC_DIR}}'
+    cmds:
+      - task: check:wasm-opt:full
+      - extism-py __init__.py -o {{.OUT}}
+
+  build:unknown:
+    internal: true
+    cmds:
+      - echo "❌ Langage non détecté dans '{{.SRC_DIR}}'. Précisez LANG=go|rust|js|python"
+      - exit 1
+
+  optimize:
+    desc: "Optimise et compresse plugin.wasm avec wasm-opt"
+    deps: [ install:wasm-opt ]
+    cmds:
+      - '{{.BIN_DIR}}/wasm-opt{{exeExt}} -Oz {{.DEFAULT_OUT}} -o {{.DEFAULT_OUT}}'
+      - echo "✅ plugin.wasm optimisé"
+
+  test:go:
+    desc: "Lance les tests unitaires Go"
+    dir: go
+    cmds:
+      - go test -count=1 -v ./...
+
+  test:rust:
+    desc: "Lance les tests unitaires Rust"
+    dir: rust
+    cmds:
+      - "test..."
+
+  clean:
+    desc: "Supprime le dossier build"
+    cmds:
+      - rm -rf "{{.BUILD_DIR}}"
+
+  clean:all:
+    desc: "Supprime les dossiers .bin et build"
+    cmds:
+      - rm -rf {{.BIN_DIR}}
+      - rm -rf {{.BUILD_DIR}}
