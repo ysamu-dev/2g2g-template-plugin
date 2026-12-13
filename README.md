@@ -1,5 +1,3 @@
-
-
 # 🧩 2g2g-template-plugin
 
 Dépôt modèle officiel pour développer et compiler facilement des plugins WebAssembly (`.wasm`) compatibles avec **2g2g** (*Go2Get + Get2Go*).
@@ -24,10 +22,12 @@ Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre c
 
 ```text
 2g2g-template-plugin/
-├── Taskfile.yml     # Build générique multi-OS avec auto-détection du langage
+├── Taskfile.yml     # Build générique multi-OS, tests & optimisation wasm-opt
 ├── go/              # Exemple de plugin TinyGo (extism/go-pdk)
 │   ├── go.mod
-│   └── main.go
+│   ├── main.go      # Logique métier pure (100 % testable via `go test`)
+│   ├── main_test.go # Tests unitaires Go natifs
+│   └── wasm.go      # Point d'entrée Wasm (`//go:build wasi`)
 ├── rust/            # Exemple de plugin Rust (extism-pdk)
 │   ├── Cargo.toml
 │   └── src/lib.rs
@@ -42,24 +42,36 @@ Grâce à **Extism**, vous pouvez écrire vos plugins dans le langage de votre c
 Cliquez sur **"Use this template"** sur GitHub, clonez votre dépôt, et conservez uniquement le dossier du langage choisi (ou travaillez directement dans son sous-dossier) :
 
 ```bash
-git clone https://github.com/ysamu-dev/2g2g-template-plugin
+git clone https://github.com/votre-user/mon-plugin-2g2g.git
 cd mon-plugin-2g2g
 ```
 
-### 2. Compiler en `.wasm` (Windows, macOS, Linux)
+### 2. Tester et compiler en `.wasm` (Windows, macOS, Linux)
 Depuis la racine du template :
 
 ```bash
-# Compile le plugin Go par défaut vers plugin.wasm
+# Lancer les tests unitaires Go natifs
+task test
+
+# Compiler le plugin Go par défaut vers plugin.wasm
 task build
 
-# Ou compile le plugin Rust
+# Ou compiler le plugin Rust
 task build SRC_DIR=rust
 ```
 
-Cette commande génère un fichier **`plugin.wasm`** prêt à l'emploi.
+### 3. Optimiser la taille du binaire `.wasm` (Optionnel)
+Pour compresser le `.wasm` généré (30 à 60 % plus léger) via **Binaryen (`wasm-opt`)** :
 
-### 3. Utiliser le plugin dans `2g2g`
+```bash
+# Télécharge automatiquement wasm-opt pour votre OS et CPU dans .bin/
+task install:wasm-opt
+
+# Optimise plugin.wasm
+task optimize
+```
+
+### 4. Utiliser le plugin dans `2g2g`
 Référencez le fichier `.wasm` dans votre fichier de configuration `pipeline.yaml` :
 
 ```yaml
@@ -109,21 +121,54 @@ Le plugin retourne simplement la nouvelle structure JSON (ex: la liste d'items m
 
 ---
 
-## 💡 Exemples minimalistes avec les PDKs Extism
+## 💡 Exemple en Go (Séparation Logique / Wasm)
 
-### Go (`go/main.go`)
+Pour pouvoir exécuter `go test` sous Windows/macOS/Linux sans erreur de compilation liée aux imports WASI, la logique métier est isolée dans `go/main.go` et le pont Extism dans `go/wasm.go` :
+
+**`go/main.go` (Logique métier pure) :**
 ```go
 package main
 
-import pdk "https://github.com/..."
+import "fmt"
+
+type MaskParams struct {
+	Fields      []string `json:"fields"`
+	Replacement string   `json:"replacement"`
+}
 
 type Envelope struct {
 	Data   []map[string]any `json:"data"`
-	Params struct {
-		Fields      []string `json:"fields"`
-		Replacement string   `json:"replacement"`
-	} `json:"params"`
+	Params MaskParams       `json:"params"`
 }
+
+func maskFields(items []map[string]any, params MaskParams) ([]map[string]any, error) {
+	if len(params.Fields) == 0 {
+		return nil, fmt.Errorf("le paramètre 'fields' est obligatoire")
+	}
+	mask := params.Replacement
+	if mask == "" {
+		mask = "***"
+	}
+	for _, item := range items {
+		for _, field := range params.Fields {
+			if _, exists := item[field]; exists {
+				item[field] = mask
+			}
+		}
+	}
+	return items, nil
+}
+
+func main() {}
+```
+
+**`go/wasm.go` (Point d'entrée WebAssembly) :**
+```go
+//go:build wasi
+
+package main
+
+import pdk "github.com/extism/go-pdk"
 
 //go:wasmexport transform
 func transform() int32 {
@@ -133,60 +178,17 @@ func transform() int32 {
 		return 1
 	}
 
-	mask := env.Params.Replacement
-	if mask == "" {
-		mask = "***"
+	result, err := maskFields(env.Data, env.Params)
+	if err != nil {
+		pdk.SetError(err)
+		return 1
 	}
 
-	for _, item := range env.Data {
-		for _, field := range env.Params.Fields {
-			if _, exists := item[field]; exists {
-				item[field] = mask
-			}
-		}
-	}
-
-	if err := pdk.OutputJSON(env.Data); err != nil {
+	if err := pdk.OutputJSON(result); err != nil {
 		pdk.SetError(err)
 		return 1
 	}
 	return 0
-}
-
-func main() {}
-```
-
-### Rust (`rust/src/lib.rs`)
-```rust
-use extism_pdk::*;
-use serde::Deserialize;
-use serde_json::Value;
-
-#[derive(Deserialize)]
-struct MaskParams {
-    fields: Vec<String>,
-    replacement: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Envelope {
-    data: Vec<serde_json::Map<String, Value>>,
-    params: MaskParams,
-}
-
-#[plugin_fn]
-pub fn transform(Json(mut env): Json<Envelope>) -> FnResult<Json<Vec<serde_json::Map<String, Value>>>> {
-    let mask = env.params.replacement.unwrap_or_else(|| "***".to_string());
-
-    for item in &mut env.data {
-        for field in &env.params.fields {
-            if item.contains_key(field) {
-                item.insert(field.clone(), Value::String(mask.clone()));
-            }
-        }
-    }
-
-    Ok(Json(env.data))
 }
 ```
 
