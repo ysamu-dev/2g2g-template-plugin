@@ -1,11 +1,21 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestMaskFields(t *testing.T) {
-	input := []map[string]any{
-		{"id": 1, "name": "Alice", "email": "alice@example.com"},
-		{"id": 2, "name": "Bob"},
+	input := []map[string]json.RawMessage{
+		{
+			"id":    json.RawMessage(`1`),
+			"name":  json.RawMessage(`"Alice"`),
+			"email": json.RawMessage(`"alice@example.com"`),
+		},
+		{
+			"id":   json.RawMessage(`2`),
+			"name": json.RawMessage(`"Bob"`),
+		},
 	}
 
 	params := MaskParams{
@@ -18,10 +28,10 @@ func TestMaskFields(t *testing.T) {
 		t.Fatalf("erreur inattendue : %v", err)
 	}
 
-	if got[0]["email"] != "[REDACTED]" {
-		t.Errorf("attendu '[REDACTED]', obtenu '%v'", got[0]["email"])
+	if string(got[0]["email"]) != `"[REDACTED]"` {
+		t.Errorf("attendu '\"[REDACTED]\"', obtenu '%s'", string(got[0]["email"]))
 	}
-	if got[0]["name"] != "Alice" {
-		t.Errorf("le champ 'name' n'aurait pas dû être modifié")
+	if string(got[0]["name"]) != `"Alice"` {
+		t.Errorf("le champ 'name' n'aurait pas dû être modifié, obtenu '%s'", string(got[0]["name"]))
 	}
 }

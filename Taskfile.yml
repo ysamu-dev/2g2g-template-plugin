@@ -34,7 +34,6 @@ env:
 tasks:
   default:
     cmds:
-      - task: check:wasm-opt:full
       - task: build
 
   check:wasm-opt:
@@ -103,7 +102,6 @@ tasks:
   build:
     desc: "Compile le plugin vers {{.OUT}} (ex: task build SRC_DIR=go ou SRC_DIR=rust)"
     cmds:
-      - task: check:wasm-opt:full
       - task: build:{{.LANG}}
 
   build:go:
@@ -111,7 +109,8 @@ tasks:
     dir: '{{.SRC_DIR}}'
     cmds:
       - task: check:wasm-opt:full
-      - tinygo build -o {{.OUT}} -target wasi -opt=1 .
+#      - tinygo build -o {{.OUT}} -target wasi -opt=1 .
+      - tinygo build -o {{.OUT}} -target wasip1 -buildmode=c-shared -opt=1 .
 
   build:rust:
     desc: "Compile le plugin Rust"

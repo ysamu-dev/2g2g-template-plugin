@@ -1,4 +1,4 @@
-//go:build wasi
+//go:build wasip1 || wasi
 
 package main
 

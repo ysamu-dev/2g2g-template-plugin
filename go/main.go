@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 type MaskParams struct {
 	Fields      []string `json:"fields"`
@@ -8,12 +11,12 @@ type MaskParams struct {
 }
 
 type Envelope struct {
-	Data   []map[string]any `json:"data"`
-	Params MaskParams       `json:"params"`
+	Data   []map[string]json.RawMessage `json:"data"`
+	Params MaskParams                   `json:"params"`
 }
 
-// maskFields contient uniquement la logique métier pure (testable via `go test`).
-func maskFields(items []map[string]any, params MaskParams) ([]map[string]any, error) {
+// maskFields manipule json.RawMessage pour éviter toute réflexion sur `any` dans TinyGo.
+func maskFields(items []map[string]json.RawMessage, params MaskParams) ([]map[string]json.RawMessage, error) {
 	if len(params.Fields) == 0 {
 		return nil, fmt.Errorf("le paramètre 'fields' est obligatoire")
 	}
@@ -23,10 +26,15 @@ func maskFields(items []map[string]any, params MaskParams) ([]map[string]any, er
 		mask = "***"
 	}
 
+	maskedJSON, err := json.Marshal(mask)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, item := range items {
 		for _, field := range params.Fields {
 			if _, exists := item[field]; exists {
-				item[field] = mask
+				item[field] = json.RawMessage(maskedJSON)
 			}
 		}
 	}

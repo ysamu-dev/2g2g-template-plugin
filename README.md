@@ -51,7 +51,7 @@ Depuis la racine du template :
 
 ```bash
 # Lancer les tests unitaires Go natifs
-task test
+task test:go
 
 # Compiler le plugin Go par défaut vers plugin.wasm
 task build
@@ -72,7 +72,7 @@ task optimize
 ```
 
 ### 4. Utiliser le plugin dans `2g2g`
-Référencez le fichier `.wasm` dans votre fichier de configuration `pipeline.yaml` :
+Référencez le fichier `.wasm` dans votre fichier de configuration `config.yaml` :
 
 ```yaml
 from:
@@ -164,7 +164,7 @@ func main() {}
 
 **`go/wasm.go` (Point d'entrée WebAssembly) :**
 ```go
-//go:build wasi
+//go:build wasip1 || wasi
 
 package main
 
